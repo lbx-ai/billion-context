@@ -10,7 +10,11 @@ const { distEntryReady, selfBuildableCheckout, distReadyVerdict } = await import
     selfBuildableCheckout: (dir: string) => boolean;
     distReadyVerdict: (state: { distReady: boolean; selfBuildable: boolean; npmCommand?: string; localPrefix?: string; root?: string }) => { ok: boolean; reason: string };
 };
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+const cleanDistSpec = "../scripts/clean-dist.mjs";
+const { cleanDist } = await import(cleanDistSpec) as {
+    cleanDist: (distDir?: string) => void;
+};
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { rmrf } from "./tmp-rm.ts";
@@ -74,4 +78,34 @@ test("markers read the filesystem: dist/index.js and .git", () => {
     } finally {
         rmrf(root);
     }
+});
+
+test("cleanDist removes only the requested dist directory", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "bc-clean-dist-"));
+    const distDir = path.join(root, "dist");
+    try {
+        mkdirSync(path.join(distDir, "agent"), { recursive: true });
+        writeFileSync(path.join(distDir, "agent", "client.js"), "stale");
+        writeFileSync(path.join(root, "keep.txt"), "keep");
+        cleanDist(distDir);
+        assert.equal(existsSync(distDir), false);
+        assert.equal(readFileSync(path.join(root, "keep.txt"), "utf8"), "keep");
+    } finally {
+        rmrf(root);
+    }
+});
+
+test("tsup configs leave shared dist cleanup to prebuild", async () => {
+    const configs = ((await import("../tsup.config.ts")).default) as unknown as Array<{ clean?: boolean }>;
+    assert.ok(Array.isArray(configs));
+    for (const config of configs) {
+        assert.notEqual(config.clean, true);
+    }
+});
+
+test("build prestep cleans dist once before tsup", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+        scripts: Record<string, string>;
+    };
+    assert.equal(pkg.scripts.prebuild, "node scripts/clean-dist.mjs");
 });

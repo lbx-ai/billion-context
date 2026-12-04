@@ -34,7 +34,9 @@ defineConfig({
         options.alias = { "@earendil-works/pi-coding-agent": resolve(dirname(fileURLToPath(import.meta.url)), "src/agent/pi-host-stub.ts") };
     },
     outDir: "dist",
-    clean: true,
+    // prebuild cleans dist once; tsup runs configs concurrently, so per-config
+    // clean races can delete another config's output.
+    clean: false,
     // #3777: maps used to ship in the npm tarball (~109 MiB) with no runtime
     // consumer; keep off — local debugging only, do not commit.
     sourcemap: false,
@@ -93,7 +95,7 @@ defineConfig({
 // factory}) — the banner/footer locals shadow module/exports so esbuild's CJS
 // output lands inside the factory closure, whose `require` parameter resolves
 // externals through dsh's module system (react stays external; nothing else
-// may be required). No clean here: this runs after the main config above.
+// may be required). No clean here: prebuild cleans the shared dist once.
 defineConfig({
     entry: { "agent/dsh-native-client": "src/agent/dsh-native-client.ts" },
     format: ["cjs"],
