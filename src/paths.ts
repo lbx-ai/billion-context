@@ -94,6 +94,16 @@ let cachedChannel: string | undefined;
 
 export function dataChannel(): string {
     if (cachedChannel !== undefined) return cachedChannel;
+    // Runtime override: an explicit BILI_DATA_CHANNEL beats the build stamp, so
+    // one packaged artifact can be pointed at another root without repacking
+    // (the stamp stays the default for every install that does not set it).
+    // Same validation gate as the stamp: a value that fails CHANNEL_RE is
+    // ignored and resolution falls through — never route on a bad value.
+    const envChannel = process.env.BILI_DATA_CHANNEL?.trim();
+    if (envChannel !== undefined && envChannel.length > 0 && CHANNEL_RE.test(envChannel)) {
+        cachedChannel = envChannel;
+        return envChannel;
+    }
     let ch = "dev";
     // Only dist artifacts carry the stamp — src/ runs (tsx) are "dev".
     // Same two-level resolution as version.ts: flat dist/*.js entries are one

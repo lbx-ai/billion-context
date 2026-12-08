@@ -32,6 +32,21 @@ function blockSeqPresent(
   return false;
 }
 
+/** 2026-12-08 id-churn guard (#8362/#8365): the legacy h_ (content-hash) id
+ *  namespace. A host upgrade/rebase re-mints every historical message id into
+ *  another shape (DSH 0.1.219 and later: uuids). A block stored under h_ ids
+ *  then misses the membership check while the wire carries no h_ id at all —
+ *  that is a whole id-space generation change (the once-per-upgrade mass churn
+ *  #3642 D1 accepted), not this block's substrate being destroyed. Deactivating
+ *  on absence strands the session permanently unfolded (fold written to disk
+ *  never lands, every turn resends the full package), so keep the block active
+ *  and let the reconcile ladder re-anchor it. A real truncation leaves the
+ *  surviving ids in their original shape and still deactivates via the legacy
+ *  path. */
+function usesLegacyHashIds(id: string): boolean {
+  return id.startsWith("h_");
+}
+
 /** 2026-12-04: true when a `compress` tool-call is visible in the view — a
  * fold is FRESH (the host/client still holds the exchange). While it rides,
  * the server strips that turn's rendered summary carriers (#1567), so a
@@ -77,6 +92,12 @@ export function syncBlocks(
   // 2026-12-04: a visible compress exchange ⇒ a fresh fold whose carriers are
   // being stripped this turn ⇒ exempt the presence deactivation below.
   const freshFold = hasVisibleCompressCall(messages);
+  // id-churn guard (#8362/#8365): the wire carries no legacy h_ id at all.
+  // Only then can a block's h_-shaped coverage miss be read as an id-space
+  // generation change rather than a per-block substrate loss.
+  const wireHasLegacyHashIds = messages.some(
+    (message) => typeof message.id === "string" && usesLegacyHashIds(message.id),
+  );
   // Deep-clone (not just `{...state}`) so the caller's input state is never
   // mutated: processTurn stamps `state.nudge.*` and reassigns `messageRefs`,
   // and block sub-arrays must not alias the input. Previously nudge/stats/
@@ -219,6 +240,15 @@ export function syncBlocks(
     // the user can still see. Gate the deactivation on NOT being a fresh fold;
     // host truncation (no visible exchange) still deactivates (truncation-fork).
     if (!stillPresent && !freshFold) {
+      // id-churn guard (#8362/#8365): every covered id is from the legacy h_
+      // namespace while the wire has none. Keep the block active — the id
+      // re-mint is the host's, and deactivation here is exactly the stranding
+      // this guard exists to prevent.
+      const coveredLegacyIds = block.effectiveMessageIds.filter(usesLegacyHashIds).length;
+      if (coveredLegacyIds > 0 && !wireHasLegacyHashIds) {
+        block.active = true;
+        continue;
+      }
       block.active = false;
       deactivated.push(block.blockId);
     }
